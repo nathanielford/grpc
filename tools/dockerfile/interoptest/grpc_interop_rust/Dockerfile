@@ -12,7 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-FROM rust:1.88-bookworm
+ARG BASE_IMAGE=base
+FROM rust:1.88-bookworm AS base
 
 RUN apt-get update && apt-get install -y \
     cmake \
@@ -26,3 +27,17 @@ RUN git config --global protocol.file.allow always
 
 # Define the default command.
 CMD ["bash"]
+#=== INTEROP_BUILD_STAGE ===
+FROM ${BASE_IMAGE} AS interop
+ARG RELEASE_LABEL=""
+LABEL release="${RELEASE_LABEL}"
+COPY --from=service_account . /root/service_account/
+COPY --from=build_info . /var/local/build_info/
+COPY --from=grpc_rust . /var/local/git/grpc-rust
+RUN cd /var/local/git/grpc-rust \
+  && CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback \
+     cargo build --release -p interop --bins --features protoc-gen-grpc-rust \
+  && mkdir -p /interop \
+  && printf '#!/bin/bash\nset -e\ncd /var/local/git/grpc-rust\nexec /var/local/git/grpc-rust/target/release/client --codec=protobuf "$@"\n' > /interop/client \
+  && printf '#!/bin/bash\nset -e\ncd /var/local/git/grpc-rust\nexec /var/local/git/grpc-rust/target/release/server --codec=protobuf "$@"\n' > /interop/server \
+  && chmod +x /interop/client /interop/server
